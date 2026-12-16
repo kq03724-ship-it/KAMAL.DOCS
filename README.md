@@ -1,8 +1,8 @@
-# AMRAN Document Control Center
+# KAMAL Document Control
 
 A single-page web app for AMRAN Establishment L.L.C. to manage controlled documents (HSE and quality), review dates, document requests, and records. The interface is available in Arabic (RTL) and English (LTR).
 
-Live site: https://kq03724-ship-it.github.io/AMRAN.DOCS/
+Live site: https://kq03724-ship-it.github.io/KAMAL.DOCS/
 
 ## Files
 
