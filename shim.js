@@ -96,6 +96,20 @@
     var r = await sb.from('kv').delete().eq('coll', this.c).eq('id', this.id); if (r.error) throw r.error;
   };
 
+  // Count requests in progress (window.__amranPending) so buttons stay locked until the server answers.
+  window.__amranPending = 0;
+  function track(obj, k) {
+    var f = obj[k];
+    obj[k] = function () {
+      window.__amranPending++;
+      var p;
+      try { p = Promise.resolve(f.apply(this, arguments)); } catch (e) { p = Promise.reject(e); }
+      return p.finally(function () { window.__amranPending--; });
+    };
+  }
+  ['get', 'set', 'update', 'delete'].forEach(function (k) { track(D.prototype, k); });
+  track(Q.prototype, 'get');
+
   function start() {
     if (ch) sb.removeChannel(ch);
     ch = sb.channel('kv-' + Date.now()).on('postgres_changes', { event: '*', schema: 'public', table: 'kv' }, function (p) {
@@ -113,8 +127,18 @@
     upload: async function (blob) { var id = crypto.randomUUID(); var r = await sb.storage.from(BUCKET).upload(id, blob, { contentType: 'text/plain' }); if (r.error) throw r.error; return { id: id }; },
     delete: async function (id) { await sb.storage.from(BUCKET).remove([id]); }
   };
+  track(assets, 'upload'); track(assets, 'delete');
   var user = { id: async function () { return cur && cur.id; }, isOwner: function () { return false; }, profiles: function () { return {}; } };
-  var downloads = { save: async function (o) { var b = o.data instanceof Blob ? o.data : new Blob([o.data]); var a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = o.filename; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1500); } };
+  // Real file type for each download, so a .docx opens as a Word file (not a generic "document").
+  var MIME = {
+    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', doc: 'application/msword',
+    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', xls: 'application/vnd.ms-excel',
+    pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', ppt: 'application/vnd.ms-powerpoint',
+    pdf: 'application/pdf', zip: 'application/zip', txt: 'text/plain', csv: 'text/csv',
+    jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp'
+  };
+  var mimeOf = function (n) { var m = /\.([^.]+)$/.exec(n || ''); return (m && MIME[m[1].toLowerCase()]) || 'application/octet-stream'; };
+  var downloads = { save: async function (o) { var type = mimeOf(o.filename); var b = o.data instanceof Blob ? (o.data.type ? o.data : new Blob([o.data], { type: type })) : new Blob([o.data], { type: type }); var a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = o.filename; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1500); } };
   var db = { collection: function (c) { return new Q(c); }, doc: function (p) { return new D(p); } };
 
   window.claude = { use: async function (n) { return { db: db, assets: assets, user: user, downloads: downloads }[n] || null; } };
@@ -123,6 +147,7 @@
   window.__session = async function () { var r = await sb.auth.getSession(); if (!r.data.session) return null; cur = meta(r.data.session.user); start(); return cur; };
   window.__logout = function () { try { sb.auth.signOut(); } catch (e) {} Object.keys(localStorage).filter(function (k) { return k.indexOf('sb-') === 0; }).forEach(function (k) { localStorage.removeItem(k); }); };
   window.__admin = async function (action, body) { var r = await sb.functions.invoke('admin-users', { body: Object.assign({ action: action }, body) }); if (r.error) throw r.error; if (r.data && r.data.error) throw new Error(r.data.error); return r.data; };
+  track(window, '__assetText'); track(window, '__login'); track(window, '__admin');
   document.addEventListener('click', function (e) { if (e.target.closest && e.target.closest('#lo')) window.__logout(); }, true);
 })();
 

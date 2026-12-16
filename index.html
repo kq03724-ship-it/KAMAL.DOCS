@@ -131,15 +131,16 @@ function render(){const q=$("#q").value.toLowerCase(),all=[...docs.entries()].ma
 const sha=async f=>[...new Uint8Array(await crypto.subtle.digest("SHA-256",await f.arrayBuffer()))].map(x=>x.toString(16).padStart(2,"0")).join("");
 const b64=f=>new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result.split(",")[1]);r.onerror=no;r.readAsDataURL(f)});
 const addLog=(action,name)=>db.doc("log/"+Date.now()+"-"+Math.random().toString(36).slice(2,6)).set({at:Date.now(),action,name,by:me}).catch(()=>{});
-async function addFiles(files){if(!db||!assets)return bn(t(db?"noup":"nodb"));const res=[];
- for(const f of files){try{if(f.size>14*1048576){bn(t("big"));res.push(["skip",f.name]);continue}
+async function addFiles(files){if(!db||!assets)return bn(t(db?"noup":"nodb"));const out=files.map(()=>[]);let nx=0;
+ const one=async(f,res)=>{try{if(f.size>14*1048576){bn(t("big"));res.push(["skip",f.name]);return}
   const m=f.name.match(/\.([^.]+)$/),ext=m?m[1].toLowerCase():"",stem=f.name.replace(/\.[^.]+$/,""),title=stem;
   const id=encodeURIComponent((title+"."+ext).toLowerCase()).replace(/%/g,"~").replace(/[!'()*]/g,"_").slice(0,150),cur=docs.get(id),hash=await sha(f);
-  if(cur&&cur.current.hash==hash&&false){res.push(["same",f.name]);continue}
+  if(cur&&cur.current.hash==hash&&false){res.push(["same",f.name]);return}
   const up=await assets.upload(new Blob([await b64(f)],{type:"text/plain"}),{type:"text/plain"});
   const v={aid:up.id,name:f.name,size:f.size,hash,at:Date.now(),by:me,rev:(stem.match(REV)||[])[1]||""};
   const versions=cur?[{...cur.current,archivedAt:Date.now()},...cur.versions].slice(0,50):[];
-  const d={title,ext,current:v,versions,ref:$('#asref').checked||(cur?!!cur.ref:false),folder:cur?(cur.folder||''):curFold};if(cur){if(cur.code)d.code=cur.code;if(cur.cycle){d.cycle=cur.cycle;const _x=new Date();_x.setMonth(_x.getMonth()+cur.cycle);d.review=_x.getTime()}else if(cur.review)d.review=cur.review}await db.doc("docs/"+id).set(d);docs.set(id,d);addLog(cur?"Updated":"New",f.name);res.push([cur?"upd":"new",f.name])}catch(e){res.push(["skip",f.name])}}
+  const d={title,ext,current:v,versions,ref:$('#asref').checked||(cur?!!cur.ref:false),folder:cur?(cur.folder||''):curFold};if(cur){if(cur.code)d.code=cur.code;if(cur.cycle){d.cycle=cur.cycle;const _x=new Date();_x.setMonth(_x.getMonth()+cur.cycle);d.review=_x.getTime()}else if(cur.review)d.review=cur.review}await db.doc("docs/"+id).set(d);docs.set(id,d);addLog(cur?"Updated":"New",f.name);res.push([cur?"upd":"new",f.name])}catch(e){res.push(["skip",f.name])}};
+ await Promise.all(Array.from({length:Math.min(3,files.length)},async()=>{while(nx<files.length){const k=nx++;await one(files[k],out[k])}}));const res=out.flat();
  $("#res").innerHTML=res.map(([s,n])=>`<span class="chip ${s}">${t(s)}: ${esc(n)}</span>`).join("");render()}
 const blobOf=async v=>{const s=await window.__assetText(v.aid),a=atob(s.trim()),u=new Uint8Array(a.length);for(let i=0;i<a.length;i++)u[i]=a.charCodeAt(i);return u};
 const pick=k=>{const[i,n]=k.split(":"),d=docs.get(i);return d&&(n===undefined?d.current:d.versions[+n])};
@@ -159,15 +160,15 @@ const lerr=m=>{$('#le').textContent=m};
 function enter(n,r){me=n;role=r;try{sessionStorage.setItem('u',JSON.stringify([n,r]))}catch(e){}$('#lg').style.display='none';render()}
 async function login(){const n=$('#ln').value.trim(),c=$('#lc').value;lerr('');if(!n||c.length<4)return lerr(t('bad'));if(!db)return lerr(t('nodb'));try{const r=await window.__login(n,c);enter(r.name,r.role)}catch(e){lerr(t('bad'))}}
 async function addUser(){const n=$('#un').value.trim(),c=$('#uc').value;if(!n||c.length<6||role!='admin')return;try{await window.__admin('create',{name:n,code:c,role:$('#ur').value});$('#un').value='';$('#uc').value=''}catch(e){bn(String(e.message||e))}}
-async function trashItem(coll,id){const x=(coll=='docs'?docs:recs).get(id);if(!x)return;const nm=coll=='docs'?x.current.name:(x.file?x.file.name:x.cat);await db.doc('trash/'+coll[0]+'~'+id).set({coll,oid:id,data:x,at:Date.now(),by:me,name:nm});await db.doc(coll+'/'+id).delete();(coll=='docs'?docs:recs).delete(id);addLog('Deleted',nm);toast(t('moved'));render()}
+async function trashItem(coll,id){const x=(coll=='docs'?docs:recs).get(id);if(!x)return;const nm=coll=='docs'?x.current.name:(x.file?x.file.name:x.cat);const m=coll=='docs'?docs:recs;await db.doc('trash/'+coll[0]+'~'+id).set({coll,oid:id,data:x,at:Date.now(),by:me,name:nm});m.delete(id);render();try{await db.doc(coll+'/'+id).delete()}catch(e){m.set(id,x);render();throw e}addLog('Deleted',nm);toast(t('moved'))}
 async function trashRestore(id){const x=trash.get(id);if(!x)return;
- if(x.coll=='ver'){const d=docs.get(x.oid);const nd=d?{...d,versions:[x.data,...d.versions]}:{title:x.name.replace(/\.[^.]+$/,''),ext:(x.name.match(/\.([^.]+)$/)||[])[1]||'',current:x.data,versions:[]};await db.doc('docs/'+x.oid).set(nd);docs.set(x.oid,nd);await db.doc('trash/'+id).delete();trash.delete(id);addLog('Restored',x.name);return render()}const nid=(x.coll=='docs'?docs:recs).has(x.oid)?x.oid+'~r':x.oid;await db.doc(x.coll+'/'+nid).set(x.data);await db.doc('trash/'+id).delete();trash.delete(id);addLog('Restored',x.name);render()}
-async function trashForever(id,y){const x=trash.get(id);if(!x||role!='admin'||(!y&&!await ask(t('tdel'))))return;const aids=x.coll=='ver'?[x.data.aid]:x.coll=='docs'?[x.data.current,...x.data.versions].map(v=>v.aid):[x.data.file&&x.data.file.aid];if(assets)await Promise.all(aids.filter(Boolean).map(a=>assets.delete(a).catch(()=>{})));await db.doc('trash/'+id).delete();trash.delete(id);render()}
-async function trashEmpty(){if(role!='admin'||!await ask(t('tdel')))return;for(const id of [...trash.keys()])await trashForever(id,true)}
+ if(x.coll=='ver'){const d=docs.get(x.oid);const nd=d?{...d,versions:[x.data,...d.versions]}:{title:x.name.replace(/\.[^.]+$/,''),ext:(x.name.match(/\.([^.]+)$/)||[])[1]||'',current:x.data,versions:[]};await db.doc('docs/'+x.oid).set(nd);docs.set(x.oid,nd);trash.delete(id);render();await db.doc('trash/'+id).delete().catch(()=>{});addLog('Restored',x.name);return}const nid=(x.coll=='docs'?docs:recs).has(x.oid)?x.oid+'~r':x.oid;await db.doc(x.coll+'/'+nid).set(x.data);trash.delete(id);render();await db.doc('trash/'+id).delete().catch(()=>{});addLog('Restored',x.name)}
+async function trashForever(id,y){const x=trash.get(id);if(!x||role!='admin'||(!y&&!await ask(t('tdel'))))return;const aids=x.coll=='ver'?[x.data.aid]:x.coll=='docs'?[x.data.current,...x.data.versions].map(v=>v.aid):[x.data.file&&x.data.file.aid];if(assets)Promise.all(aids.filter(Boolean).map(a=>assets.delete(a).catch(()=>{})));await db.doc('trash/'+id).delete();trash.delete(id);render()}
+async function trashEmpty(){if(role!='admin'||!await ask(t('tdel')))return;const ids=[...trash.keys()];for(let i=0;i<ids.length;i+=6)await Promise.all(ids.slice(i,i+6).map(id=>trashForever(id,true).catch(()=>{})))}
 async function sendRec(){if(!db||!assets)return bn(t(db?'noup':'nodb'));const f=$('#rcf').files[0],v=$('#rcat').value,cat=v=='__o'?$('#rcu').value.trim():v;if(!f||!cat)return;const rd=dGet('#rdt');if(rd===null)return bn(L=='ar'?'التاريخ غير صحيح':'Invalid date. Use dd/mm/yyyy.');if(f.size>14*1048576)return bn(t('big'));try{const up=await assets.upload(new Blob([await b64(f)],{type:'text/plain'}),{type:'text/plain'});await db.doc('rec/'+Date.now()+'-'+Math.random().toString(36).slice(2,6)).set({at:Date.now(),by:me,cat,date:rd||new Date().toISOString().slice(0,10),note:$('#rcn').value.trim(),file:{aid:up.id,name:f.name,size:f.size}});$('#rcf').value='';fileUI();$('#rcn').value='';addLog('Record',cat+' · '+f.name)}catch(e){bn(t('skip'))}}
 const rmAssets=async a=>{if(assets)await Promise.all(a.filter(Boolean).map(x=>assets.delete(x).catch(()=>{})))};
-async function delForever(id){const d=docs.get(id);if(!d||role!='admin'||!confirm(t('tdel')))return;await rmAssets([d.current,...d.versions].map(v=>v.aid));await db.doc('docs/'+id).delete();docs.delete(id);addLog('Deleted',d.current.name);render()}
-async function delVersion(k){const[i,n]=k.split(':'),d=docs.get(i);if(!d)return;const v=d.versions[+n];await db.doc('trash/v~'+i+'~'+Date.now()).set({coll:'ver',oid:i,data:v,at:Date.now(),by:me,name:v.name});const nd={...d,versions:d.versions.filter((_,j)=>j!=+n)};await db.doc('docs/'+i).set(nd);docs.set(i,nd);addLog('Deleted',v.name);toast(t('moved'));render()}
+async function delForever(id){const d=docs.get(id);if(!d||role!='admin'||!confirm(t('tdel')))return;rmAssets([d.current,...d.versions].map(v=>v.aid));await db.doc('docs/'+id).delete();docs.delete(id);addLog('Deleted',d.current.name);render()}
+async function delVersion(k){const[i,n]=k.split(':'),d=docs.get(i);if(!d)return;const v=d.versions[+n];const nd={...d,versions:d.versions.filter((_,j)=>j!=+n)};await Promise.all([db.doc('trash/v~'+i+'~'+Date.now()).set({coll:'ver',oid:i,data:v,at:Date.now(),by:me,name:v.name}),db.doc('docs/'+i).set(nd)]);docs.set(i,nd);addLog('Deleted',v.name);toast(t('moved'));render()}
 function panel(all){const p=$('#pn');if(!pn){p.style.display='none';return}let rows='';
  const cur=(d,acts)=>fileRow({cls:'fi-cur',ext:d.ext,name:d.current.name,status:`<span class="st ok">✔ ${t('valid')}</span>`,meta:[fd(d.current.at),names[d.current.by]?esc(names[d.current.by]):''],actions:acts||''});
  const obs=(d,name,at,acts)=>fileRow({cls:'fi-obs',ext:d.ext,name,status:`<span class="st bad">✖ ${t('obsolete')}</span>`,meta:[fd(at)],actions:acts});
@@ -181,7 +182,7 @@ const toast=m=>{const e=$('#tt');e.textContent=m;e.style.display='block';setTime
 async function loadNames(){return;const ids=new Set();docs.forEach(d=>{ids.add(d.current.by);d.versions.forEach(v=>ids.add(v.by))});logs.forEach(l=>ids.add(l.by));reqs.forEach(r=>ids.add(r.by));ids.delete(undefined);ids.delete(null);const need=[...ids].filter(i=>!(i in names));if(!need.length)return;try{const p=await U.profiles(need);need.forEach(i=>names[i]=(p[i]&&p[i].name)||'');render()}catch(e){}}
 async function sendReq(){if(!db)return bn(t('nodb'));const f=$('#rf').files[0],note=$('#rn').value.trim();if(!f&&!note)return;let file=null;try{if(f){if(f.size>14*1048576)return bn(t('big'));if(!assets)return bn(t('noup'));const up=await assets.upload(new Blob([await b64(f)],{type:'text/plain'}),{type:'text/plain'});file={aid:up.id,name:f.name,size:f.size}}
  await db.doc('req/'+Date.now()+'-'+Math.random().toString(36).slice(2,6)).set({at:Date.now(),by:me,kind:$('#rk').value,note,file,done:false});$('#rn').value='';$('#rf').value='';fileUI();addLog('Request',f?f.name:note.slice(0,40))}catch(e){bn(t('skip'))}}
-document.onclick=async e=>{const el=e.target,g=x=>el.closest(x);
+document.onclick=async e=>{const el=(e.target.closest&&e.target.closest('button'))||e.target,g=x=>el.closest(x);
  const op=g('[data-open]');if(op){curFold=op.dataset.open;pn='';render();return}
  if(el.dataset.ref){const d=docs.get(el.dataset.ref);if(d){const nd={...d,ref:!d.ref};await db.doc('docs/'+el.dataset.ref).set(nd);docs.set(el.dataset.ref,nd);addLog(nd.ref?'Reference':'Restored',d.current.name);render()}return}
  if(el.dataset.hist){tab='arch';pn='';$('#q').value=el.dataset.hist;return render()}
@@ -710,7 +711,7 @@ new MutationObserver(function(){if(busy)return;busy=true;try{fix(document.body)}
 fix(document.body);
 })();
 </script>
-<script src="viewer.js"></script><style id="pro-typography">
+<script src="viewer.js"></script><script src="busy.js"></script><style id="pro-typography">
 /* Design tokens: contrast-safe text colours and semantic colours for light and dark themes */
 :root{--danger:#b42318;--acc-tx:#1a6aa8;--warn-tx:#8a5a00;--ok:#1e7d52;--font-ui:"IBM Plex Sans Arabic","Segoe UI",Tahoma,Arial,sans-serif}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]){--danger:#ff8a8a;--acc-tx:#7fcaf2;--warn-tx:#f5c15c;--ok:#4fd39a}}

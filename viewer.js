@@ -91,29 +91,83 @@
     });
   }
 
-  // يرسم المحتوى إلى صورة ثم يقسمها على صفحات A4 داخل PDF.
-  function htmlToPdf(fill) {
+  // أعلى دقة آمنة للرسم: حتى 3 أضعاف، مع حدّ لمساحة اللوحة حتى لا تفشل على الجوال.
+  var MAX_PX = 16e6;
+  function scaleFor(w, h) { return Math.max(1, Math.min(3, Math.sqrt(MAX_PX / Math.max(1, w * h)))); }
+  var PX2MM = 25.4 / 96;
+
+  // يرسم المحتوى إلى صورة عالية الدقة داخل PDF.
+  // إذا كان للمحتوى صفحات (صفحات Word) تُرسم كل صفحة وحدها بمقاسها الحقيقي، فيبقى النص واضحاً ولا ينقطع سطر بين صفحتين.
+  function htmlToPdf(fill, pageSel) {
     return Promise.all([loadLib('html2canvas'), loadLib('jspdf')]).then(function (libs) {
       var html2canvas = libs[0], JsPDF = libs[1];
       var host = h('div', 'vw-host');
+      if (pageSel) { host.style.padding = '0'; host.style.width = 'auto'; host.style.background = 'transparent'; }
       document.body.appendChild(host);
       return Promise.resolve(fill(host)).then(function () {
-        return html2canvas(host, { scale: 1.5, useCORS: true, backgroundColor: '#ffffff', windowWidth: 794 });
-      }).then(function (canvas) {
-        var pdf = new JsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
-        var margin = 8;
-        var imgW = 210 - margin * 2;
-        var pxPerMm = canvas.width / imgW;
-        var sliceH = Math.floor((297 - margin * 2) * pxPerMm);
-        for (var y = 0, first = true; y < canvas.height; y += sliceH, first = false) {
-          var part = h('canvas');
-          part.width = canvas.width;
-          part.height = Math.min(sliceH, canvas.height - y);
-          part.getContext('2d').drawImage(canvas, 0, y, canvas.width, part.height, 0, 0, canvas.width, part.height);
-          if (!first) pdf.addPage();
-          pdf.addImage(part.toDataURL('image/jpeg', 0.92), 'JPEG', margin, margin, imgW, part.height / pxPerMm);
+        return document.fonts && document.fonts.ready ? document.fonts.ready.catch(function () {}) : null;
+      }).then(function () {
+        var pages = pageSel ? Array.prototype.slice.call(host.querySelectorAll(pageSel)) : [];
+        if (pages.length) {
+          var pdf = null;
+          return pages.reduce(function (chain, pg) {
+            return chain.then(function () {
+              var w = pg.offsetWidth, ht = pg.offsetHeight;
+              var cs = getComputedStyle(pg);
+              var pageH = parseFloat(cs.minHeight) || Math.round(w * 1.4142);
+              var padT = parseFloat(cs.paddingTop) || 0, padB = parseFloat(cs.paddingBottom) || 0;
+              return html2canvas(pg, { scale: scaleFor(w, ht), useCORS: true, backgroundColor: '#ffffff' }).then(function (canvas) {
+                var k = canvas.width / w; // canvas pixels per CSS pixel
+                var wmm = w * PX2MM, hmm = pageH * PX2MM, fmt = [wmm, hmm], o = wmm > hmm ? 'landscape' : 'portrait';
+                var ctx = canvas.getContext('2d');
+                // Move a cut up to the nearest blank row, so a line of text is never split between two pages.
+                function cleanCut(y, minY) {
+                  var band = Math.min(Math.round(pageH * 0.15 * k), y - minY);
+                  if (band <= 0) return y;
+                  var data = ctx.getImageData(0, y - band, canvas.width, band).data, rowLen = canvas.width * 4;
+                  for (var r = band - 1; r >= 0; r--) {
+                    var white = true;
+                    for (var x = 0; x < rowLen; x += 16) { if (data[r * rowLen + x] < 235 || data[r * rowLen + x + 1] < 235 || data[r * rowLen + x + 2] < 235) { white = false; break; } }
+                    if (white) return y - band + r;
+                  }
+                  return y;
+                }
+                var y = 0, first = true;
+                while (y < canvas.height - 2) {
+                  var top = first ? 0 : padT * k;               // where the slice sits on the page
+                  var room = (pageH - padB) * k - top;           // space for content on this page
+                  var end = y + room >= canvas.height ? canvas.height : cleanCut(Math.round(y + room), y + room * 0.5);
+                  var part = document.createElement('canvas');
+                  part.width = canvas.width; part.height = Math.round(pageH * k);
+                  var pc = part.getContext('2d');
+                  pc.fillStyle = '#fff'; pc.fillRect(0, 0, part.width, part.height);
+                  pc.drawImage(canvas, 0, y, canvas.width, end - y, 0, top, canvas.width, end - y);
+                  if (!pdf) pdf = new JsPDF({ unit: 'mm', format: fmt, orientation: o, compress: true });
+                  else pdf.addPage(fmt, o);
+                  pdf.addImage(part.toDataURL('image/jpeg', 0.95), 'JPEG', 0, 0, wmm, hmm, undefined, 'FAST');
+                  y = end; first = false;
+                }
+              });
+            });
+          }, Promise.resolve()).then(function () { return pdf.output('blob'); });
         }
-        return pdf.output('blob');
+        var sc = scaleFor(host.scrollWidth, host.scrollHeight);
+        return html2canvas(host, { scale: sc, useCORS: true, backgroundColor: '#ffffff', windowWidth: 794 }).then(function (canvas) {
+          var pdf = new JsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
+          var margin = 8;
+          var imgW = 210 - margin * 2;
+          var pxPerMm = canvas.width / imgW;
+          var sliceH = Math.floor((297 - margin * 2) * pxPerMm);
+          for (var y = 0, first = true; y < canvas.height; y += sliceH, first = false) {
+            var part = h('canvas');
+            part.width = canvas.width;
+            part.height = Math.min(sliceH, canvas.height - y);
+            part.getContext('2d').drawImage(canvas, 0, y, canvas.width, part.height, 0, 0, canvas.width, part.height);
+            if (!first) pdf.addPage();
+            pdf.addImage(part.toDataURL('image/jpeg', 0.95), 'JPEG', margin, margin, imgW, part.height / pxPerMm, undefined, 'FAST');
+          }
+          return pdf.output('blob');
+        });
       }).finally(function () { host.remove(); });
     });
   }
@@ -121,9 +175,9 @@
   function docxToPdf(bytes) {
     return htmlToPdf(function (host) {
       return loadLib('docx').then(function (docx) {
-        return docx.renderAsync(new Blob([bytes], { type: MIME.docx }), host);
+        return docx.renderAsync(new Blob([bytes], { type: MIME.docx }), host, null, { inWrapper: false, breakPages: true, ignoreLastRenderedPageBreak: false });
       });
-    });
+    }, 'section.docx');
   }
 
   function xlsxToPdf(bytes) {
