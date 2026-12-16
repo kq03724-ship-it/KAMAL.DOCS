@@ -7,9 +7,9 @@
   'use strict';
 
   var KINDS = [
-    { kind: 'del',  sel: '[data-del],[data-delr],[data-vdel],[data-pdel],[data-tdel],[data-tempty],[data-udel],[data-fdel]' },
-    { kind: 'load', sel: '.vw-opt,[data-rfdl],[data-rdl],[data-sh],#rcsend,#rsend' },
-    { kind: 'save', sel: '[data-ref],[data-rs],[data-trs],[data-rdone],[data-fadd],#usend,#mms' },
+    { kind: 'del',  sel: '[data-del],[data-delr],[data-vdel],[data-pdel],[data-tdel],[data-tempty],[data-udel],[data-fdel],[data-bka=del],[data-bka=forever],[data-bka=cdel]' },
+    { kind: 'load', sel: '.vw-opt,[data-rfdl],[data-rdl],[data-sh],#rcsend,#rsend,[data-bka=dl]' },
+    { kind: 'save', sel: '[data-ref],[data-rs],[data-trs],[data-rdone],[data-fadd],#usend,#mms,[data-bka=rs],[data-bka=done],[data-bka=ref]' },
     { kind: 'in',   sel: '#lbtn' }
   ];
   var ALL = KINDS.map(function (k) { return k.sel; }).join(',');
@@ -139,7 +139,7 @@
     window[name] = w;
   }
   ['trashItem', 'trashRestore', 'trashForever', 'trashEmpty', 'delForever', 'delVersion', 'delFolder', 'addFolder',
-   'sendRec', 'sendReq', 'addUser', 'login', 'share', 'save'].forEach(function (n) { wrap(n); });
+   'sendRec', 'sendReq', 'addUser', 'login', 'share', 'save', '__bulkRun'].forEach(function (n) { wrap(n); });
 
   // Upload area: dark, locked, and showing "جارٍ التحميل…" while files are being uploaded.
   var ups = 0;
