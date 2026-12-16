@@ -7,6 +7,7 @@
   }
   var sb = supabase.createClient(cfg.url, cfg.anon, { auth: { persistSession: true, autoRefreshToken: true } });
   var BUCKET = 'files';
+  var PART = 18 * 1048576;
   var sha = async function (s) { return [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map(function (x) { return x.toString(16).padStart(2, '0'); }).join(''); };
   var mail = async function (n) { return 'u' + (await sha(n.toLowerCase().trim())).slice(0, 32) + '@amran.app'; };
   var meta = function (u) { var m = (u && u.app_metadata) || {}; return { id: u && u.id, name: m.name || '', role: m.role || 'user' }; };
@@ -124,8 +125,16 @@
   }
 
   var assets = {
-    upload: async function (blob) { var id = crypto.randomUUID(); var r = await sb.storage.from(BUCKET).upload(id, blob, { contentType: 'text/plain' }); if (r.error) throw r.error; return { id: id }; },
-    delete: async function (id) { await sb.storage.from(BUCKET).remove([id]); }
+    // The bucket takes up to 20 MB per object, so bigger files are stored as parts (id.p0, id.p1…) plus a small "PARTS:n" record under id.
+    upload: async function (blob) {
+      var id = crypto.randomUUID(), st = sb.storage.from(BUCKET), put = async function (k, b) { var r = await st.upload(k, b, { contentType: 'text/plain' }); if (r.error) throw r.error; };
+      if (blob.size <= PART) { await put(id, blob); return { id: id }; }
+      var n = Math.ceil(blob.size / PART), done = [];
+      try { for (var i = 0; i < n; i++) { await put(id + '.p' + i, blob.slice(i * PART, (i + 1) * PART, 'text/plain')); done.push(id + '.p' + i); } await put(id, new Blob(['PARTS:' + n], { type: 'text/plain' })); }
+      catch (e) { if (done.length) st.remove(done).catch(function () {}); throw e; }
+      return { id: id };
+    },
+    delete: async function (id) { var ks = [id]; try { var l = await sb.storage.from(BUCKET).list('', { search: id + '.p', limit: 1000 }); (l.data || []).forEach(function (o) { if (o.name.indexOf(id + '.p') === 0) ks.push(o.name); }); } catch (e) {} await sb.storage.from(BUCKET).remove(ks); }
   };
   track(assets, 'upload'); track(assets, 'delete');
   var user = { id: async function () { return cur && cur.id; }, isOwner: function () { return false; }, profiles: function () { return {}; } };
@@ -142,7 +151,13 @@
   var db = { collection: function (c) { return new Q(c); }, doc: function (p) { return new D(p); } };
 
   window.claude = { use: async function (n) { return { db: db, assets: assets, user: user, downloads: downloads }[n] || null; } };
-  window.__assetText = async function (id) { var r = await sb.storage.from(BUCKET).download(id); if (r.error) throw r.error; return r.data.text(); };
+  window.__assetText = async function (id) {
+    var get = async function (k) { var r = await sb.storage.from(BUCKET).download(k); if (r.error) throw r.error; return r.data.text(); };
+    var t = await get(id), m = /^PARTS:(\d+)$/.exec(t.trim());
+    if (!m) return t;
+    var ps = []; for (var i = 0; i < +m[1]; i++) ps.push(get(id + '.p' + i));
+    return (await Promise.all(ps)).join('');
+  };
   window.__login = async function (n, c) { var r = await sb.auth.signInWithPassword({ email: await mail(n), password: c }); if (r.error) throw r.error; cur = meta(r.data.user); start(); return cur; };
   window.__session = async function () { var r = await sb.auth.getSession(); if (!r.data.session) return null; cur = meta(r.data.session.user); start(); return cur; };
   window.__logout = function () { try { sb.auth.signOut(); } catch (e) {} Object.keys(localStorage).filter(function (k) { return k.indexOf('sb-') === 0; }).forEach(function (k) { localStorage.removeItem(k); }); };
