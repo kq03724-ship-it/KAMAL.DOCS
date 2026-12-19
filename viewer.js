@@ -281,6 +281,8 @@
       '.vw-body{flex:1;position:relative;background:#f3f5f8;min-height:0}',
       '.vw-body iframe{width:100%;height:100%;border:0}',
       '.vw-doc{position:absolute;inset:0;overflow:auto;direction:ltr}',
+      '.vw-img{position:absolute;inset:0;overflow:auto;background:#e9edf2;padding:12px;text-align:center}',
+      '.vw-img img{max-width:100%;height:auto;box-shadow:0 2px 10px rgba(0,0,0,.18);background:#fff}',
       '.vw-doc .docx-wrapper{padding:16px 12px;background:#e9edf2}',
       '.vw-doc .docx-wrapper>section.docx{margin-bottom:16px;box-shadow:0 2px 10px rgba(0,0,0,.18)}',
       '.vw-msg{padding:24px;text-align:center}',
@@ -290,7 +292,7 @@
       '.vw-host table{border-collapse:collapse;margin-bottom:16px}',
       '.vw-host td,.vw-host th{border:1px solid #999;padding:3px 6px}',
       '.vw-host h3{font-size:15px;margin:14px 0 6px}',
-      '@media (max-width:600px){.vw-box{height:92vh}.vw-title{order:-1;flex-basis:100%}}'
+      '@media (max-width:600px){.vw-box{height:92vh}.vw-box.vw-pick{height:auto}.vw-title{order:-1;flex-basis:100%}}'
     ].join('');
     document.head.appendChild(s);
   }
@@ -330,6 +332,24 @@
     bar.appendChild(btn(tx('تنزيل', 'Download'), 'p', function () { openPicker(key); }));
     bar.appendChild(btn(tx('إغلاق', 'Close'), '', shown.close));
     body.appendChild(h('div', 'vw-msg', tx('جارٍ تحضير المعاينة…', 'Preparing preview…')));
+
+    // Pictures (photos of invoices, receipts…) are shown as they are, sharp and full width.
+    if (kindOf(extOf(v.name)) === 'image') {
+      blobOf(v).then(function (bytes) {
+        var url = URL.createObjectURL(new Blob([bytes], { type: MIME[extOf(v.name)] }));
+        shown.urls.push(url);
+        body.innerHTML = '';
+        var wrap = h('div', 'vw-img');
+        var im = h('img');
+        im.src = url; im.alt = v.name;
+        wrap.appendChild(im);
+        body.appendChild(wrap);
+      }).catch(function (e) {
+        body.innerHTML = '';
+        body.appendChild(h('div', 'vw-msg', tx('تعذّرت المعاينة: ' + errText(e), 'Preview failed: ' + errText(e))));
+      });
+      return;
+    }
 
     // Word files are shown as their pages, drawn by the browser (sharp, selectable text). The PDF copy is made from these same pages.
     if (kindOf(extOf(v.name)) === 'docx') {
