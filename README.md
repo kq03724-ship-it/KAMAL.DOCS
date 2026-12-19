@@ -11,7 +11,10 @@ Live site: https://kq03724-ship-it.github.io/KAMAL.DOCS/
 | `index.html` | The whole app: markup, styles, and logic |
 | `shim.js` | Connects the app's data calls to Supabase (table `kv`, storage bucket `files`, auth) |
 | `config.js` | Public Supabase project URL and anon key |
-| `viewer.js` | Previews a document as PDF and chooses the download format; the uploaded original is never changed |
+| `viewer.js` | Shows a Word file as its pages (docx-preview 0.4.1) and other files as PDF; makes the PDF copy from the same pages with html-to-image, so it matches the view; the uploaded original is never changed |
+| `bulk.js` | Tick boxes, "Select all" and the bar of actions for several files at once |
+| `files.js` | Download of ticked files that cannot run twice, whole-folder download as a .zip (subfolders kept), and the "Duplicate · original in «folder»" note |
+| `busy.js` | Locks a pressed action button (grey, "جارٍ…") until its work has finished |
 | `sw.js`, `manifest.webmanifest` | Service worker (network first, cached app shell as fallback) and install metadata |
 
 ## Data model
@@ -77,3 +80,9 @@ The site is published with GitHub Pages from the `main` branch. Merging a commit
 - Names of users who uploaded files are taken from the `users` collection. The function `loadNames()` is disabled because `user.profiles()` in `shim.js` returns an empty object.
 - In Supabase, leaked-password protection is disabled (security advisor warning).
 - Any signed-in user can read the `users` collection. Confirm that public sign-up is turned off in Supabase Auth.
+
+## Folders and duplicates
+
+- The top level of the folders is called "الصفحة الرئيسية" / "Home page".
+- Uploading a file whose name (or content) already exists in another folder keeps the original where it is, and puts the new copy in the folder it was uploaded to, with the note "مكرر · الأصلي في «…»". The copy stores `dup: {of, folder}`.
+- Reference documents are grouped by the folder they came from; each folder appears once and can be downloaded as one .zip.

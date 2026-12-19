@@ -8,7 +8,7 @@
 
   var KINDS = [
     { kind: 'del',  sel: '[data-del],[data-delr],[data-vdel],[data-pdel],[data-tdel],[data-tempty],[data-udel],[data-fdel],[data-bka=del],[data-bka=forever],[data-bka=cdel]' },
-    { kind: 'load', sel: '.vw-opt,[data-rfdl],[data-rdl],[data-sh],#rcsend,#rsend,[data-bka=dl]' },
+    { kind: 'load', sel: '[data-rfdl],[data-rdl],[data-sh],#rcsend,#rsend,#dlb,[data-fdl],[data-bka=dl]' },
     { kind: 'save', sel: '[data-ref],[data-rs],[data-trs],[data-rdone],[data-fadd],#usend,#mms,[data-bka=rs],[data-bka=done],[data-bka=ref]' },
     { kind: 'in',   sel: '#lbtn' }
   ];
@@ -29,7 +29,7 @@
     if (b.id) return '#' + b.id;
     for (var i = 0; i < b.attributes.length; i++) {
       var a = b.attributes[i];
-      if (/^data-(del|delr|vdel|pdel|tdel|tempty|udel|fdel|rfdl|rdl|sh|ref|rs|trs|rdone|fadd)$/.test(a.name)) {
+      if (/^data-(del|delr|vdel|pdel|tdel|tempty|udel|fdel|fdl|rfdl|rdl|sh|ref|rs|trs|rdone|fadd)$/.test(a.name)) {
         return '[' + a.name + '="' + String(a.value).replace(/["\\]/g, '\\$&') + '"]';
       }
     }
@@ -139,7 +139,7 @@
     window[name] = w;
   }
   ['trashItem', 'trashRestore', 'trashForever', 'trashEmpty', 'delForever', 'delVersion', 'delFolder', 'addFolder',
-   'sendRec', 'sendReq', 'addUser', 'login', 'share', 'save', '__bulkRun'].forEach(function (n) { wrap(n); });
+   'sendRec', 'sendReq', 'addUser', 'login', 'share', 'save', '__bulkRun', 'dlSel', 'dlFolder'].forEach(function (n) { wrap(n); });
 
   // Upload area: dark, locked, and showing "جارٍ التحميل…" while files are being uploaded.
   var ups = 0;

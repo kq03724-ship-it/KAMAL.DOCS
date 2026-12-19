@@ -10,7 +10,11 @@
     pdflib: [CDN + 'pdf-lib@1.17.1/dist/pdf-lib.min.js', function () { return window.PDFLib; }],
     html2canvas: [CDN + 'html2canvas@1.4.1/dist/html2canvas.min.js', function () { return window.html2canvas; }],
     jspdf: [CDN + 'jspdf@2.5.1/dist/jspdf.umd.min.js', function () { return window.jspdf && window.jspdf.jsPDF; }],
-    docx: [CDN + 'docx-preview@0.3.2/dist/docx-preview.min.js', function () { return window.docx; }],
+    // docx-preview 0.4.1: right-to-left paragraphs, vertical table text, headers and footers drawn like Word.
+    docx: [CDN + 'docx-preview@0.4.1/dist/docx-preview.min.js', function () { return window.docx; }],
+    // html-to-image draws a page with the browser's own engine (an SVG snapshot), so the PDF looks exactly like the preview:
+    // Arabic stays joined and right-to-left, and vertical or rotated text keeps its direction (html2canvas turned it round).
+    h2i: [CDN + 'html-to-image@1.11.13/dist/html-to-image.js', function () { return window.htmlToImage; }],
     xlsx: [CDN + 'xlsx@0.18.5/dist/xlsx.full.min.js', function () { return window.XLSX; }]
   };
   var MIME = {
@@ -98,9 +102,21 @@
 
   // يرسم المحتوى إلى صورة عالية الدقة داخل PDF.
   // إذا كان للمحتوى صفحات (صفحات Word) تُرسم كل صفحة وحدها بمقاسها الحقيقي، فيبقى النص واضحاً ولا ينقطع سطر بين صفحتين.
+  // Picture of one element, drawn by the browser itself. html2canvas is only a fallback if that fails.
+  function snap(el, scale, extra) {
+    return loadLib('h2i').then(function (H) {
+      return H.toCanvas(el, Object.assign({ pixelRatio: scale, backgroundColor: '#ffffff', cacheBust: false }, extra || {}))
+        .catch(function () { return H.toCanvas(el, Object.assign({ pixelRatio: scale, backgroundColor: '#ffffff', cacheBust: false, skipFonts: true }, extra || {})); });
+    }).then(function (c) {
+      if (!c || !c.width || !c.height) throw new Error('empty');
+      return c;
+    }).catch(function () {
+      return loadLib('html2canvas').then(function (h2c) { return h2c(el, { scale: scale, useCORS: true, backgroundColor: '#ffffff' }); });
+    });
+  }
+
   function htmlToPdf(fill, pageSel) {
-    return Promise.all([loadLib('html2canvas'), loadLib('jspdf')]).then(function (libs) {
-      var html2canvas = libs[0], JsPDF = libs[1];
+    return loadLib('jspdf').then(function (JsPDF) {
       var host = h('div', 'vw-host');
       if (pageSel) { host.style.padding = '0'; host.style.width = 'auto'; host.style.background = 'transparent'; }
       document.body.appendChild(host);
@@ -116,7 +132,7 @@
               var cs = getComputedStyle(pg);
               var pageH = parseFloat(cs.minHeight) || Math.round(w * 1.4142);
               var padT = parseFloat(cs.paddingTop) || 0, padB = parseFloat(cs.paddingBottom) || 0;
-              return html2canvas(pg, { scale: scaleFor(w, ht), useCORS: true, backgroundColor: '#ffffff' }).then(function (canvas) {
+              return snap(pg, scaleFor(w, ht)).then(function (canvas) {
                 var k = canvas.width / w; // canvas pixels per CSS pixel
                 var wmm = w * PX2MM, hmm = pageH * PX2MM, fmt = [wmm, hmm], o = wmm > hmm ? 'landscape' : 'portrait';
                 var ctx = canvas.getContext('2d');
@@ -131,6 +147,13 @@
                     if (white) return y - band + r;
                   }
                   return y;
+                }
+                // The page fits on one sheet (the usual case): put it on the sheet whole, header and footer included.
+                if (ht <= pageH + 2) {
+                  if (!pdf) pdf = new JsPDF({ unit: 'mm', format: fmt, orientation: o, compress: true });
+                  else pdf.addPage(fmt, o);
+                  pdf.addImage(canvas.toDataURL('image/jpeg', 0.95), 'JPEG', 0, 0, wmm, ht * PX2MM, undefined, 'FAST');
+                  return;
                 }
                 var y = 0, first = true;
                 while (y < canvas.height - 2) {
@@ -152,7 +175,7 @@
           }, Promise.resolve()).then(function () { return pdf.output('blob'); });
         }
         var sc = scaleFor(host.scrollWidth, host.scrollHeight);
-        return html2canvas(host, { scale: sc, useCORS: true, backgroundColor: '#ffffff', windowWidth: 794 }).then(function (canvas) {
+        return snap(host, sc, { width: host.scrollWidth, height: host.scrollHeight }).then(function (canvas) {
           var pdf = new JsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
           var margin = 8;
           var imgW = 210 - margin * 2;
@@ -172,12 +195,37 @@
     });
   }
 
+  // Same settings for the on-screen view and for the PDF, so both show the document the same way.
+  var DOCX_OPT = {
+    breakPages: true, ignoreLastRenderedPageBreak: false, ignoreWidth: false, ignoreHeight: false, ignoreFonts: false,
+    renderHeaders: true, renderFooters: true, renderFootnotes: true, renderEndnotes: true, renderComments: false,
+    renderChanges: false, experimental: true, trimXmlDeclaration: true, useBase64URL: true
+  };
+  // A picture turned a quarter round in Word takes the space of its turned shape; give it that space here too.
+  function fixDocx(root) {
+    root.querySelectorAll('img[style*="rotate"]').forEach(function (im) {
+      var m = /rotate\((-?[\d.]+)deg\)/.exec(im.style.transform || '');
+      if (!m) return;
+      var a = ((parseFloat(m[1]) % 360) + 360) % 360;
+      if (a !== 90 && a !== 270) return;
+      var w = parseFloat(im.style.width) || im.offsetWidth, ht = parseFloat(im.style.height) || im.offsetHeight;
+      if (!w || !ht || im.style.position === 'absolute') return;
+      var dv = (w - ht) / 2, dh = (ht - w) / 2;
+      im.style.marginTop = dv + 'px'; im.style.marginBottom = dv + 'px';
+      im.style.marginLeft = dh + 'px'; im.style.marginRight = dh + 'px';
+    });
+  }
+  function renderDocx(bytes, host, wrap) {
+    return loadLib('docx').then(function (docx) {
+      return docx.renderAsync(new Blob([bytes], { type: MIME.docx }), host, null, Object.assign({ inWrapper: !!wrap }, DOCX_OPT));
+    }).then(function () {
+      var imgs = Array.prototype.slice.call(host.querySelectorAll('img'));
+      return Promise.all(imgs.map(function (i) { return i.complete ? null : new Promise(function (r) { i.onload = i.onerror = r; setTimeout(r, 4000); }); }));
+    }).then(function () { fixDocx(host); });
+  }
+
   function docxToPdf(bytes) {
-    return htmlToPdf(function (host) {
-      return loadLib('docx').then(function (docx) {
-        return docx.renderAsync(new Blob([bytes], { type: MIME.docx }), host, null, { inWrapper: false, breakPages: true, ignoreLastRenderedPageBreak: false });
-      });
-    }, 'section.docx');
+    return htmlToPdf(function (host) { return renderDocx(bytes, host, false); }, 'section.docx');
   }
 
   function xlsxToPdf(bytes) {
@@ -232,9 +280,13 @@
       '.vw-opt{display:block;width:100%;margin:8px 0;text-align:start}',
       '.vw-body{flex:1;position:relative;background:#f3f5f8;min-height:0}',
       '.vw-body iframe{width:100%;height:100%;border:0}',
+      '.vw-doc{position:absolute;inset:0;overflow:auto;direction:ltr}',
+      '.vw-doc .docx-wrapper{padding:16px 12px;background:#e9edf2}',
+      '.vw-doc .docx-wrapper>section.docx{margin-bottom:16px;box-shadow:0 2px 10px rgba(0,0,0,.18)}',
       '.vw-msg{padding:24px;text-align:center}',
       '.vw-status{margin-top:8px;color:#556;min-height:1em}',
-      '.vw-host{position:absolute;left:0;top:0;z-index:0;width:794px;background:#fff;color:#000;padding:24px;font-size:12px}',
+      // direction:ltr: the page is right-to-left in Arabic, and the document must not inherit that (it mirrored whole pages).
+      '.vw-host{position:absolute;left:0;top:0;z-index:0;width:794px;background:#fff;color:#000;padding:24px;font-size:12px;direction:ltr;text-align:left}',
       '.vw-host table{border-collapse:collapse;margin-bottom:16px}',
       '.vw-host td,.vw-host th{border:1px solid #999;padding:3px 6px}',
       '.vw-host h3{font-size:15px;margin:14px 0 6px}',
@@ -279,6 +331,34 @@
     bar.appendChild(btn(tx('إغلاق', 'Close'), '', shown.close));
     body.appendChild(h('div', 'vw-msg', tx('جارٍ تحضير المعاينة…', 'Preparing preview…')));
 
+    // Word files are shown as their pages, drawn by the browser (sharp, selectable text). The PDF copy is made from these same pages.
+    if (kindOf(extOf(v.name)) === 'docx') {
+      var doc = h('div', 'vw-doc');
+      blobOf(v).then(function (bytes) {
+        body.innerHTML = '';
+        body.appendChild(doc);
+        return renderDocx(bytes, doc, true);
+      }).then(function () {
+        function fit() {
+          var pg = doc.querySelector('section.docx');
+          if (!pg) return;
+          var wr = doc.querySelector('.docx-wrapper') || doc;
+          wr.style.zoom = '';
+          var k = Math.min(1, (body.clientWidth - 24) / pg.offsetWidth);
+          wr.style.zoom = k < 1 ? String(k) : '';
+        }
+        fit();
+        window.addEventListener('resize', fit);
+        var pdfBtn = btn('PDF', '', function () { openPicker(key); });
+        pdfBtn.title = tx('تنزيل نسخة PDF مطابقة لما تراه', 'Download a PDF that matches this view');
+        bar.insertBefore(pdfBtn, bar.lastChild);
+      }).catch(function (e) {
+        body.innerHTML = '';
+        body.appendChild(h('div', 'vw-msg', tx('تعذّرت المعاينة: ' + errText(e) + '. يمكنك تنزيل الملف من زر «تنزيل».', 'Preview failed: ' + errText(e) + '. You can download the file with the Download button.')));
+      });
+      return;
+    }
+
     pdfFor(key, v).then(function (pdf) {
       var url = URL.createObjectURL(pdf);
       shown.urls.push(url);
@@ -314,7 +394,7 @@
 
     var options = [{
       label: tx('الملف الأصلي · ', 'Original file · ') + (ext.toUpperCase() || 'FILE'),
-      run: function () { return blobOf(v).then(function (bytes) { save(name, bytes); }); }
+      run: function () { return blobOf(v).then(function (bytes) { return save(name, bytes); }); }
     }];
     if (kind === 'docx' || kind === 'xlsx' || kind === 'image') {
       options.push({
@@ -322,17 +402,28 @@
         run: function () {
           return pdfFor(key, v)
             .then(function (pdf) { return pdf.arrayBuffer(); })
-            .then(function (buf) { save(baseOf(name) + '.pdf', new Uint8Array(buf)); });
+            .then(function (buf) { return save(baseOf(name) + '.pdf', new Uint8Array(buf)); });
         }
       });
     }
 
     options.forEach(function (o) {
       box.appendChild(btn(o.label, 'vw-opt', function () {
+        // One download at a time: every option stays grey and locked until this one has finished.
+        if (box.getAttribute('data-run')) return;
+        box.setAttribute('data-run', '1');
+        var opts = box.querySelectorAll('.vw-opt');
+        var me = this, was = me.innerHTML;
+        opts.forEach(function (x) { x.disabled = true; if (x !== me) { x.style.opacity = '.55'; x.style.cursor = 'wait'; } });
+        me.classList.add('amr-busy');
+        me.innerHTML = '<span class="amr-sp" aria-hidden="true"></span>' + tx('جارٍ التحميل…', 'Loading…');
         status.textContent = tx('جارٍ التجهيز…', 'Preparing…');
         o.run().then(function () {
           shown.close();
         }).catch(function (e) {
+          box.removeAttribute('data-run');
+          opts.forEach(function (x) { x.disabled = false; x.style.opacity = ''; x.style.cursor = ''; });
+          me.classList.remove('amr-busy'); me.innerHTML = was;
           status.textContent = tx('تعذّر التحويل: ' + errText(e) + '. الملف الأصلي متاح دائماً.', 'Conversion failed: ' + errText(e) + '. The original file is always available.');
         });
       }));

@@ -27,7 +27,7 @@
     if ((x = row.querySelector('[data-trs]'))) return 't|' + x.getAttribute('data-trs');
     if ((x = row.querySelector('[data-delr]'))) return 'r|' + x.getAttribute('data-delr');
     if ((x = row.querySelector('[data-rdone],[data-rdl]'))) return 'q|' + (x.getAttribute('data-rdone') || x.getAttribute('data-rdl'));
-    if (scope === 'pn' && (x = row.querySelector('[data-ref]'))) return 'f|' + x.getAttribute('data-ref');
+    if ((scope === 'pn' || (typeof tab !== 'undefined' && tab === 'arch')) && (x = row.querySelector('[data-ref]'))) return 'f|' + x.getAttribute('data-ref');
     if (scope === 'pn' && (x = row.querySelector('[data-del]'))) return 'd|' + x.getAttribute('data-del');
     return null;
   }
@@ -274,7 +274,7 @@
     var n = keys.length, res;
 
     if (act === 'dl') {
-      res = await download(keys);
+      try { res = await download(keys); } finally { S[scope].clear(); render(); }
       return report('تم التنزيل', 'Downloaded', { ok: res.ok, bad: 0 }, res.none ? (en() ? res.none + ' without a file' : res.none + ' بدون ملف') : '');
     }
     if (!adm()) return toast(z('هذا الإجراء للمسؤول فقط', 'Admin only'));
